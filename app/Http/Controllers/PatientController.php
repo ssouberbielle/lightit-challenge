@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\StorePatientRequest;
 use App\Models\Patient;
+use App\Notifications\PatientRegistered;
+
 
 class PatientController extends Controller
 {
@@ -17,6 +19,8 @@ class PatientController extends Controller
             'phone' => $request->phone,
             'document_photo_path' => $photoPath,
         ]);
+
+        $patient->notify(new PatientRegistered($patient));
 
         return response()->json($patient, 201);
     }
