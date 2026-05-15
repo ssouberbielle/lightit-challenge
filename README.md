@@ -1,58 +1,132 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Light-It Patient Registration API
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+> Screenshots of the working API (requests, validation errors, Mailtrap email delivery and PostgreSQL data) are available in the [Screenshots](#screenshots) section.
 
-## About Laravel
+## Architecture Decisions
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+### Notification system over Jobs + Mail
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+The challenge requires SMS support within two months. Instead of using a basic `Job` + `Mailable` approach, I used Laravel's `Notification` system, which is channel-agnostic by design.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+Adding SMS in the future only requires:
+1. Adding the SMS channel to the `via()` method in `PatientRegistered`
+2. Implementing the corresponding `toVonage()` (or equivalent) method
 
-## Learning Laravel
+No changes needed in the controller, model, or routes.
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+### Asynchronous email delivery
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+The confirmation email is dispatched via Laravel's database queue (`QUEUE_CONNECTION=database`). The API returns `201` immediately after saving the patient — the queue worker handles email delivery in the background.
 
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
+### File storage
 
-## Agentic Development
+Document photos are stored in `storage/app/public/patients-doc-photos/` using Laravel's filesystem abstraction. Only the relative path is stored in the database, keeping the storage layer swappable (local → S3) without schema changes.
 
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+---
+
+## Setup
+
+### Requirements
+
+- Docker
+- Docker Compose
+
+### Steps
+
+1. Clone the repository.
+
+2. Copy the environment file and fill in your Mailtrap credentials:
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+cp .env.example .env
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+3. Install dependencies:
 
-## Contributing
+```bash
+docker run --rm -v $(pwd):/app composer install --no-interaction --prefer-dist
+```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+4. Start the containers:
 
-## Code of Conduct
+```bash
+docker compose up -d --build
+```
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+5. Generate the application key:
 
-## Security Vulnerabilities
+```bash
+docker compose exec app php artisan key:generate
+```
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+6. Run the migrations:
 
-## License
+```bash
+docker compose exec app php artisan migrate
+```
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+The API is now available at `http://localhost:8000`.
+
+---
+
+## Mailtrap Sandbox Configuration
+
+Email delivery uses [Mailtrap](https://mailtrap.io) as a sandbox SMTP server — no real emails are sent.
+
+1. Create a free account at mailtrap.io
+2. Go to **Email Testing → My Sandbox → SMTP Settings**
+3. Select **Laravel** from the integrations dropdown
+4. Copy the credentials into your `.env`:
+
+```env
+MAIL_MAILER=smtp
+MAIL_HOST=sandbox.smtp.mailtrap.io
+MAIL_PORT=2525
+MAIL_USERNAME=your_mailtrap_username
+MAIL_PASSWORD=your_mailtrap_password
+MAIL_ENCRYPTION=tls
+MAIL_FROM_ADDRESS="noreply@lightit.io"
+MAIL_FROM_NAME="LightIt Patient System"
+```
+
+5. Restart the containers to apply the new credentials:
+
+```bash
+docker compose down && docker compose up -d
+```
+
+---
+
+## Screenshots
+
+### 201 Created — Patient registered
+
+![201 response](docs/201-response.png)
+
+### Confirmation email — Mailtrap inbox
+
+![Mailtrap email](docs/mailtrap-email.png)
+
+### 422 Validation error — Email already taken
+
+![422 email taken](docs/422-email-taken.png)
+
+### 422 Validation error — Required field missing
+
+![422 name required](docs/422-name-required.png)
+
+### 422 Validation error — Multiple errors (invalid email + missing phone)
+
+![422 multiple errors](docs/422-multiple-errors.png)
+
+### 422 Validation error — Fields exceeding max length (name + phone)
+
+![422 max length](docs/422-max-length.png)
+
+### PostgreSQL — patients table
+
+![PostgreSQL patients table](docs/db-patients.png)
+
+
+
+
